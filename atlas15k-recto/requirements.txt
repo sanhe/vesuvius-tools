@@ -1,0 +1,11 @@
+numpy
+pandas
+pyarrow
+scipy
+requests
+tifffile
+torch
+einops
+timm
+pyyaml
+huggingface_hub

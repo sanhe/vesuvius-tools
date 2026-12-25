@@ -1,5 +1,0 @@
-numpy
-pyarrow
-requests
-tifffile
-torch

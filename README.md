@@ -4,6 +4,6 @@ Small open tools for the [Vesuvius Challenge](https://scrollprize.org), which re
 
 | Tool | What it does |
 | --- | --- |
-| [atlas-orient](atlas-orient/README.md) | Finds the mirrored surface patches in the ATLAS-15k dataset and exports them the right way round |
+| [atlas15k-recto](atlas15k-recto/README.md) | Finds the mirrored surface patches in the ATLAS-15k dataset, exports them the right way round and reads them for ink |
 
 Code: [MIT](LICENSE). The scans, datasets and models that the tools read keep their own licences.

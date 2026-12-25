@@ -1,4 +1,4 @@
-"""Offline test on a made-up scroll: python -m unittest discover atlas-orient"""
+"""Offline test on a made-up scroll: python -m unittest discover atlas15k-recto"""
 import csv, json, os, sys, tempfile, unittest
 from unittest import mock
 import numpy as np
