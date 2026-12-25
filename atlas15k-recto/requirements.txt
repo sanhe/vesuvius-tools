@@ -9,3 +9,6 @@ einops
 timm
 pyyaml
 huggingface_hub
+pillow
+imageio
+imagecodecs

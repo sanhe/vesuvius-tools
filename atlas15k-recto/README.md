@@ -10,23 +10,25 @@
 
 ## What the turn gives
 
-Mean pixel ROC AUC on patches with known ink. The test was written down before any score was computed.
+Mean pixel ROC AUC on all 299 patches that lie on a published segment and have ink there. The rules were fixed before any score was seen. `evaluate_turn.py` repeats the test, and `data/turn_test.csv` has the score of every patch.
 
-| Patches | Model | As published | Turned | Gain, 95% interval |
+| Patches | Model | As published | From the other side | Difference, 95% interval |
 | --- | --- | --- | --- | --- |
-| 54 mirrored | Reader V4 | 0.577 | **0.748** | 0.133 to 0.213 |
-| 54 mirrored | Reader V3 | 0.566 | **0.758** | 0.151 to 0.235 |
-| 91 not mirrored, turned as a control | Reader V4 | **0.686** | 0.491 | −0.223 to −0.166 |
-| 91 not mirrored, turned as a control | Reader V3 | **0.724** | 0.492 | −0.264 to −0.201 |
+| 108 mirrored | Reader V4 | 0.563 | **0.746** | 0.155 to 0.210 |
+| 108 mirrored | Reader V3 | 0.544 | **0.771** | 0.198 to 0.256 |
+| 191 not mirrored, as a control | Reader V4 | **0.696** | 0.500 | −0.216 to −0.177 |
+| 191 not mirrored, as a control | Reader V3 | **0.741** | 0.498 | −0.266 to −0.219 |
 
 By scroll, Reader V3 on the mirrored patches:
 
 | Scroll | Patches | As published | Turned |
 | --- | --- | --- | --- |
-| PHerc. 139 | 30 | 0.532 | 0.803 |
-| PHerc. 814 | 12 | 0.554 | 0.640 |
-| PHerc. 9B | 11 | 0.666 | 0.767 |
-| PHerc. 841 | 1 | 0.638 | 0.733 |
+| PHerc. 139 | 80 | 0.528 | 0.787 |
+| PHerc. 814 | 12 | 0.557 | 0.715 |
+| PHerc. 9B | 14 | 0.590 | 0.716 |
+| PHerc. 841 | 2 | 0.747 | 0.835 |
+
+This is the second run of the test, with new code and more patches. The first, on 54 mirrored and 91 other patches, gave 0.577 to 0.748 for Reader V4 and 0.566 to 0.758 for Reader V3, and the same fall on the control. It took the map of a 1.129 µm scan as the reference on PHerc. 139; this one takes the 2.399 µm map, which shows more ink. The scores in the picture come from the first run.
 
 Reading every stack in both layer orders and keeping the better map gets nearly the same scores, at twice the cost. The letters then still come out mirrored.
 
@@ -39,6 +41,8 @@ The gain shows against a reference map, not in the amount of ink that a model dr
 | `data/atlas15k_orientation.csv` | The side of all 14,678 patches, with a confidence |
 | `orient_atlas.py` | Finds the side of a patch, also in scrolls without an axis file, and exports turned patches as tifxyz |
 | `ink_atlas.py` | Turns the patches, streams the scan and writes ink maps. No GPU and no download of a scan needed |
+| `evaluate_turn.py`, `data/turn_test.csv` | The test above: the code, and its scores for each of the 299 patches |
+| `data/blank_test.csv` | Ink in the reference and in Reader V4 for blank and inked patches, see below |
 | `data/ink_summary.csv` | How much signal each of 4,682 patches shows, from 13 scrolls in which no text has been read |
 | [Release files](https://github.com/sanhe/vesuvius-tools/releases) `PHerc*.zip` | The ink maps of these 4,682 patches, one archive per scroll |
 | `test_orient_atlas.py` | Offline test on a made-up scroll: `python -m unittest test_orient_atlas` |
@@ -68,6 +72,13 @@ This takes about one second a patch on four CPU cores with AMX. The map is an 8-
 
 On an Apple M4, three patches with one worker took a minute with the start-up and peaked at 7 GB of memory. Their ink shares matched `ink_summary.csv` to within 0.0002.
 
+Repeat the test. The first step downloads 200 MB of meshes and maps and takes about 20 minutes:
+
+```bash
+python evaluate_turn.py reference atlas/data reference.npz
+VILLA=villa python evaluate_turn.py score atlas/data data/atlas15k_orientation.csv reference.npz turn_test.csv reader/reader-v4.pth
+```
+
 Or fix the grids in your own code. This line is the whole repair:
 
 ```python
@@ -81,7 +92,7 @@ All published segment meshes on which text reads the right way round share one r
 - For nine scrolls the axis comes from the umbilicus file in the open bucket. The file of PHerc. 139 belongs to another scan and needs its transform, and the one of PHerc. 1451 needs a new scale.
 - For the other 19 an axis is fitted to the grid normals and to the scan itself: the open gap in front of the written side is darker than the papyrus behind it.
 
-**Checks.** 415 patches lie on published meshes, and all 415 agree. On the nine scrolls with a file, the fit agrees with it on 78 to 100 per cent of the patches. A rerun on another machine gave the same side on all 541 patches of PHerc. 841 and on 1,457 of 1,477 of PHerc. 1447. Of the 20 that differ, 16 were unsure in at least one run.
+**Checks.** 415 patches lie on published meshes, and all 415 agree. A second matching with new code found 451 patches on meshes, and all 451 agree. On the nine scrolls with a file, the fit agrees with it on 78 to 100 per cent of the patches. A rerun on another machine gave the same side on all 541 patches of PHerc. 841 and on 1,457 of 1,477 of PHerc. 1447. Of the 20 that differ, 16 were unsure in at least one run.
 
 **Weak spots.** On 1,162 patches the axis lies nearly sideways, so the side is unsure: `towards` is between −0.3 and 0.3. For these, read both orders. PHerc. 268 and 490B rest on weak scan contrast.
 
@@ -104,22 +115,22 @@ All published segment meshes on which text reads the right way round share one r
 
 ## Ink on the turned patches, and how far to trust it
 
-Reader V4 was run on every patch of 13 scrolls, all turned. The maps are in the [release files](https://github.com/sanhe/vesuvius-tools/releases), and `ink_atlas.py` makes them again. **We saw no row of text and confirmed no letter.** They are meant for choosing where to grow a larger surface.
+Reader V4 was run on every patch of 13 scrolls, all turned. The maps are in the [release files](https://github.com/sanhe/vesuvius-tools/releases), and `ink_atlas.py` makes them again. **In these 4,682 maps we saw no row of text and confirmed no letter.** They are meant for choosing where to grow a larger surface. Seven of the 13 scrolls, with 3,109 of the maps, are in the set of the 2027 Grand Prize: PHerc. 125, 191, 257, 268, 813, 826 and 1218.
 
-A clean stroke on one patch proves nothing. We measured this on PHerc. 139, where the published ink maps show which patches are blank:
+A clean stroke on one patch proves nothing. We measured this on PHerc. 139, where the published ink map of the 2.399 µm scan shows which patches are blank:
 
 | | Patches | More than 1% of the surface above 0.6 |
 | --- | --- | --- |
-| Blank patches of PHerc. 139 | 181 | 36% |
-| Patches with ink, four read scrolls | 145 | 49% |
+| Blank patches of PHerc. 139 | 109 | 14%, 95% interval 9 to 21% |
+| Patches with ink, four read scrolls | 299 | 46% |
 | The 13 scrolls | 4,682 | 0 to 18% by scroll |
 
-Reader V4, Reader V3 and `ink_9um` together, minus the same with the layers reversed, tell inked from blank patches with an AUC of only 0.65. The published maps may miss faint ink, so a few blank patches may not be blank.
+So a mark on one patch is weak evidence, and more than half of the patches with ink get none. That share tells inked from blank patches of PHerc. 139 with an AUC of 0.70. The highest shares among the 13 scrolls, 18% on PHerc. 813 and 15% on PHerc. 826, lie within the interval of blank papyrus.
 
 ## Limits
 
 - The reference for the ink test is a model's map from a finer scan, not a human reading.
-- Reader V3 and V4 were trained on parts of PHerc. 139, 814 and 9B. Only three of the 145 test patches come from PHerc. 841, which Reader V3 did not see.
+- Reader V3 and V4 were trained on parts of PHerc. 139, 814 and 9B. Only four of the 299 test patches come from PHerc. 841, which Reader V3 did not see.
 - Reader V5 appeared on 22 December 2026. It was not tested here. It estimates the layer order by itself, but a mirrored grid still gives a mirrored picture.
 
 ## Earlier work

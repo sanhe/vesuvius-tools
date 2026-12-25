@@ -6,6 +6,7 @@ import pyarrow as pa, pyarrow.parquet as pq
 import tifffile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import evaluate_turn, ink_atlas
 import orient_atlas as tool
 
 AXIS = np.array([4000., 3500.])                                            # x, y
@@ -77,6 +78,37 @@ class Orient(unittest.TestCase):
             self.assertTrue((((point[:, :2] - AXIS) * normal[:, :2]).sum(1) > 0).all(), 'must point away from the axis')
             with open(f'{folder}/meta.json') as f:
                 self.assertEqual(json.load(f)['turned'], self.truth[name])
+
+
+class Turn(unittest.TestCase):
+    def test_other_side_is_the_turned_grid(self):
+        """Layers read backwards and flipped are the layers of the turned grid. evaluate_turn.py relies on it."""
+        def chunk(self, url, timeout):
+            key = np.array(url.split('/')[-3:], int)
+            data = np.random.default_rng(key).integers(0, 256, 3 * (ink_atlas.CHUNK,), np.uint8)
+            return mock.Mock(status_code=200, content=data.tobytes())
+        row, col = np.meshgrid(np.arange(40.), np.arange(50.), indexing='ij')
+        grid = np.stack([300 + 2 * row, 250 + 1.8 * col, 260 + .6 * col + .3 * row], -1).astype(np.float32)
+        grid[5, 7] = -1                                                    # a hole
+        with mock.patch('requests.Session.get', chunk):
+            one, mask = ink_atlas.layers('https://example.org', grid, range(-4, 5))
+            two, turned = ink_atlas.layers('https://example.org', grid[:, ::-1], range(-4, 5))
+        self.assertTrue(mask.any())
+        np.testing.assert_array_equal(mask[:, ::-1], turned)
+        np.testing.assert_allclose(one[::-1, :, ::-1].astype(int), two.astype(int), atol=1)
+
+    def test_failed_listing_is_not_an_empty_folder(self):
+        import requests
+        refused = requests.Response()
+        refused.status_code, refused._content = 503, b'<Error><Code>SlowDown</Code></Error>'
+        with mock.patch('requests.get', return_value=refused), self.assertRaises(requests.HTTPError):
+            evaluate_turn.listing('PHerc0841/segments/')
+
+    def test_auc(self):
+        truth = np.array([0, 0, 1, 1], bool)
+        self.assertEqual(evaluate_turn.auc(truth, np.array([1, 2, 3, 4])), 1)
+        self.assertEqual(evaluate_turn.auc(truth, np.array([5, 5, 5, 5])), .5)
+        self.assertEqual(evaluate_turn.auc(truth, np.array([1, 3, 2, 4])), .75)
 
 
 if __name__ == '__main__':
