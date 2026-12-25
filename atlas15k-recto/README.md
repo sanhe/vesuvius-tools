@@ -4,13 +4,13 @@
 
 [ATLAS-15k](https://huggingface.co/datasets/Qualzz20/ATLAS-15k) holds 14,678 surface patches of 28 Herculaneum scrolls. In 7,381 of them the columns of the grid run the wrong way for a reader on the written side. The picture is then flipped left to right, and the layers run from the back of the sheet to the front. An ink model fed with such a stack drops almost to chance, and nothing warns you.
 
-![Reader V3 before and after the turn, on four scrolls](before_after.png)
+![Reader V4 before and after the turn, on four scrolls](before_after.png)
 
-*Each row is one mirrored patch: the scan, Reader V3 on the grid as published, Reader V3 on the turned grid, and the reference map from a finer scan. One patch per scroll, taken at the upper quartile of the result, not the best one.*
+*Each row is one mirrored patch of the test below: the scan, Reader V4 on the grid as published, Reader V4 on the turned grid, and the reference map from a finer scan, black where it does not reach. One patch per scroll, three quarters of the way up when sorted by the score on the turned grid. PHerc. 841 has only two such patches, and the better one is shown.*
 
 ## What the turn gives
 
-Mean pixel ROC AUC on all 299 patches that lie on a published segment and have ink there. The rules were fixed before any score was seen. `evaluate_turn.py` repeats the test, and `data/turn_test.csv` has the score of every patch.
+Mean pixel ROC AUC on all 299 patches that lie on a published segment and have ink there. `evaluate_turn.py` repeats the test, and `data/turn_test.csv` has the score of every patch.
 
 | Patches | Model | As published | From the other side | Difference, 95% interval |
 | --- | --- | --- | --- | --- |
@@ -28,7 +28,17 @@ By scroll, Reader V3 on the mirrored patches:
 | PHerc. 9B | 14 | 0.590 | 0.716 |
 | PHerc. 841 | 2 | 0.747 | 0.835 |
 
-This is the second run of the test, with new code and more patches. The first, on 54 mirrored and 91 other patches, gave 0.577 to 0.748 for Reader V4 and 0.566 to 0.758 for Reader V3, and the same fall on the control. It took the map of a 1.129 µm scan as the reference on PHerc. 139; this one takes the 2.399 µm map, which shows more ink. The scores in the picture come from the first run.
+**This is a second test, and its rules were written after the scores of the first were known.** The first, on 54 mirrored and 91 other patches, gave 0.577 to 0.748 for Reader V4 and 0.566 to 0.758 for Reader V3, and the same fall on the control. These rules changed:
+
+| | First test | Second test, shown above |
+| --- | --- | --- |
+| Nodes of a patch that lie on the mesh | More than 60% | At least 40%, within 4 voxels |
+| Share of ink in the reference | More than 3% | 2 to 98% |
+| Reference on PHerc. 139 | Map of the 1.129 µm scan | Map of the 2.399 µm scan, which shows more ink |
+| Ink and blank in the reference | Above 0.5 and below 0.25; what lies between was left out | Above 0.5 and all the rest |
+| Layers read | Centred on the surface | Moved 2 voxels to the gap |
+
+The change of rules does not make the gain. 57 mirrored patches of the second test had not been scored in the first (`in_first_test` is 0 in `data/turn_test.csv`). On these, Reader V4 goes from 0.544 to 0.722 and Reader V3 from 0.518 to 0.751.
 
 Reading every stack in both layer orders and keeping the better map gets nearly the same scores, at twice the cost. The letters then still come out mirrored.
 
@@ -51,10 +61,12 @@ The gain shows against a reference map, not in the amount of ink that a model dr
 
 ```bash
 pip install -r requirements.txt
-hf download Qualzz20/ATLAS-15k --repo-type dataset --local-dir atlas
+hf download Qualzz20/ATLAS-15k --repo-type dataset --revision fabd0c5496d5584a5f4c5783ee60d471198e182f --local-dir atlas
 hf download domenicor046/reader-v4 --local-dir reader
 git clone https://github.com/ScrollPrize/villa
 ```
+
+**The table of sides belongs to this revision of ATLAS-15k,** `fabd0c5` of 7 December 2026. If the grids are corrected in a later one, the table would turn good grids the wrong way. Do not use it there.
 
 Get turned patches as tifxyz, ready for VC3D or any other tool:
 
@@ -62,15 +74,24 @@ Get turned patches as tifxyz, ready for VC3D or any other tool:
 python orient_atlas.py export atlas/data data/atlas15k_orientation.csv patches PHerc0841-x04090-y04200-z13238
 ```
 
+**Render them in VC3D with `--flip-normals`.** The normal of a tifxyz points away from the scroll axis there, so without the flag the layers run from the gap into the papyrus, and an ink model gets them backwards again. With it they run from the papyrus to the gap, as in the published renders and in `ink_atlas.py`:
+
+```bash
+vc_render_tifxyz --volume SCAN --segmentation patches/PHerc0841-x04090-y04200-z13238.tifxyz \
+  --tif-output layers --scale 1 --group-idx 0 --num-slices 17 --flip-normals
+```
+
+`SCAN` is the scan of the patch, named under `scan` in its `meta.json`, without the `/0` at the end. We read this from the VC3D source and its tutorial, and did not run the command.
+
 Make ink maps of one scroll. `--control` also reads the layers backwards, where ink should vanish:
 
 ```bash
 VILLA=villa python ink_atlas.py atlas/data data/atlas15k_orientation.csv reader/reader-v4.pth maps --scroll PHerc0257 --control
 ```
 
-This takes about one second a patch on four CPU cores with AMX. The map is an 8-bit TIFF with one pixel per voxel, two per tifxyz node. A stopped run can be resumed.
+The map is an 8-bit TIFF with one pixel per voxel, two per tifxyz node. A stopped run can be resumed, also to add `--control` later. A folder holds the maps of one model, shift and table of sides, and a run with others stops.
 
-On an Apple M4, three patches with one worker took a minute with the start-up and peaked at 7 GB of memory. Their ink shares matched `ink_summary.csv` to within 0.0002.
+One worker is the default. **A worker can need 10 GB of memory:** on an Apple M4 one peaked at 7.4 GB after a single patch and at 9.6 GB after ten patches of all sizes. There, ten patches with `--control` took 159 seconds. With `--workers 4` on four CPU cores with AMX a patch takes about one second; the memory was not measured there. Four patches with 2 to 3% of ink, read on the M4, matched `ink_summary.csv` to within 0.0005.
 
 Repeat the test. The first step downloads 200 MB of meshes and maps and takes about 20 minutes:
 
@@ -78,6 +99,8 @@ Repeat the test. The first step downloads 200 MB of meshes and maps and takes ab
 python evaluate_turn.py reference atlas/data reference.npz
 VILLA=villa python evaluate_turn.py score atlas/data data/atlas15k_orientation.csv reference.npz turn_test.csv reader/reader-v4.pth
 ```
+
+On an Apple M4, five patches took 84 seconds with one worker. Their scores matched `data/turn_test.csv` to within 0.0015.
 
 Or fix the grids in your own code. This line is the whole repair:
 
@@ -116,6 +139,8 @@ All published segment meshes on which text reads the right way round share one r
 ## Ink on the turned patches, and how far to trust it
 
 Reader V4 was run on every patch of 13 scrolls, all turned. The maps are in the [release files](https://github.com/sanhe/vesuvius-tools/releases), and `ink_atlas.py` makes them again. **In these 4,682 maps we saw no row of text and confirmed no letter.** They are meant for choosing where to grow a larger surface. Seven of the 13 scrolls, with 3,109 of the maps, are in the set of the 2027 Grand Prize: PHerc. 125, 191, 257, 268, 813, 826 and 1218.
+
+**Do not train on all of these maps if you enter the 3D Ink Detection Prize.** 929 of them lie in the part of the seven scrolls that the prize keeps for its evaluation, and no data from there may be used in training. In `ink_summary.csv` they have 0 under `3DINK_PRIZE_ALLOWED`, a flag copied from ATLAS-15k. It covers the surface of a patch; check the layers around it yourself. The [rules of the prize](https://scrollprize.org/prizes#3d-ink-detection-prize) decide.
 
 A clean stroke on one patch proves nothing. We measured this on PHerc. 139, where the published ink map of the 2.399 µm scan shows which patches are blank:
 

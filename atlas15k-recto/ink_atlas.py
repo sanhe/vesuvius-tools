@@ -1,7 +1,7 @@
 """Read the ATLAS-15k surface patches for ink, all from the written side.
 
 usage: ink_atlas.py ATLAS_DIR ORIENTATION.csv CHECKPOINT OUT_DIR
-                    [--scroll NAME ...] [--id ID ...] [--shift 2] [--control] [--workers 4]
+                    [--scroll NAME ...] [--id ID ...] [--shift 2] [--control] [--workers 1]
 
 For every patch: turn the grid if ORIENTATION.csv calls it mirrored, stream the CT
 around it from the open bucket, sample 17 layers along the normal and run a flat
@@ -12,9 +12,11 @@ ink model of the villa repository on them. The result is OUT_DIR/<id>.tif, 8 bit
 --shift    moves the 17 layers by so many voxels, to the gap when positive.
 --control  also reads the layers backwards and writes <id>.reversed.tif. Ink should
            vanish there. A shape that stays is texture.
---workers  one process per core. A process needs about 2 GB of memory.
-Finished files are skipped, so a run can be stopped and resumed. Nothing is kept
-on disk except the maps.
+--workers  processes, one core each. On an Apple M4 one took up to 9.6 GB of memory,
+           so start with one and watch it.
+Finished files are skipped, so a run can be stopped and resumed. OUT_DIR/settings.json
+names the model, the shift and the table of sides, and a run with others stops there.
+Nothing else is kept on disk except the maps.
 
 A patch is about 4 x 3 mm. It can show a stroke, never a row of letters, and the
 models draw clean strokes on blank papyrus too. Use a map to choose where to grow
@@ -26,10 +28,12 @@ github.com/ScrollPrize/villa, whose model code builds the network.
 Needs numpy, scipy, pandas, pyarrow, requests, tifffile and torch, and for the
 villa code einops, timm and pyyaml.
 """
-import argparse, csv, glob, os, sys, time
-from concurrent.futures import ThreadPoolExecutor
+import argparse, csv, glob, hashlib, json, os, sys, time
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolExecutor, wait
+from concurrent.futures.process import BrokenProcessPool
 from multiprocessing import get_context
 import numpy as np
+from orient_atlas import session
 
 CHUNK = 128
 CORNERS = [np.array(c) for c in np.ndindex(2, 2, 2)]
@@ -55,7 +59,6 @@ def patches(atlas, turned, scrolls, ids, skip):
 
 def layers(scan, grid, depths):
     """CT along the normal cross(columns, rows), one pixel per voxel, and the valid mask."""
-    import requests
     from scipy.ndimage import map_coordinates
     valid = (grid >= 0).all(-1)
     holes = np.where(valid[..., None], grid, np.nan)
@@ -82,30 +85,45 @@ def layers(scan, grid, depths):
         seen[tuple((p // 16).astype(int).T - base[:, None])] = True
     cells = (np.argwhere(seen) + base) * 16
     need = sorted({tuple(k) for c in CORNERS for k in (np.maximum(cells - 6 + c * 28, 0) // CHUNK)})
-    box, session = np.zeros(high - low, np.uint8), requests.Session()
-    session.mount('https://', requests.adapters.HTTPAdapter(pool_maxsize=12, max_retries=4))
+    box, bucket = np.zeros(high - low, np.uint8), session()
 
     def fetch(key):
-        answer = session.get(scan.rstrip('/') + '/' + '/'.join(map(str, key)), timeout=60)
-        if answer.status_code == 404:                   # absent from a sparse volume; a refusal must fail
-            return
+        """False for a block that is absent from a sparse volume. A refusal must fail."""
+        answer = bucket.get(scan.rstrip('/') + '/' + '/'.join(map(str, key)), timeout=60)
+        if answer.status_code == 404:
+            return False
         answer.raise_for_status()
         start = np.array(key) * CHUNK
         a, b = np.maximum(low, start), np.minimum(high, start + CHUNK)
         if (a < b).all():
             tile = np.frombuffer(answer.content, np.uint8).reshape(3 * (CHUNK,))
             box[tuple(map(slice, a - low, b - low))] = tile[tuple(map(slice, a - start, b - start))]
+        return True
 
     with ThreadPoolExecutor(12) as pool:
-        list(pool.map(fetch, need))
+        if not any(list(pool.map(fetch, need))):        # papyrus was traced here, so the scan has moved
+            raise FileNotFoundError(f'no block of the scan around this patch: {scan}')
     for layer, p in zip(out, line):
         layer[mask] = np.clip(map_coordinates(box, (p - low).T, order=1, output=np.float32) + .5, 0, 255)
     return out, mask
 
 
+def model_code():
+    return os.path.join(os.environ.get('VILLA', 'villa'), 'vesuvius/src')
+
+
+def check(checkpoints):
+    """Stop before any work if a model or its code is not there."""
+    for path in checkpoints:
+        if not os.path.isfile(path):
+            sys.exit(f'no model at {path}')
+    if not os.path.isdir(model_code() + '/vesuvius/ink_detection'):
+        sys.exit(f'no model code in {model_code()}: set VILLA to a clone of github.com/ScrollPrize/villa')
+
+
 def load(checkpoint):
     import torch
-    sys.path.insert(0, os.path.join(os.environ.get('VILLA', 'villa'), 'vesuvius/src'))
+    sys.path.insert(0, model_code())
     from vesuvius.ink_detection.config import InkConfig
     from vesuvius.ink_detection.models.model import make_model
     saved = torch.load(checkpoint, map_location='cpu', weights_only=True)
@@ -142,6 +160,43 @@ def start(checkpoint):
     FAST = 'amx_bf16' in (open('/proc/cpuinfo').read() if os.path.exists('/proc/cpuinfo') else '')
 
 
+def run(work, jobs, workers, start, checkpoints):
+    """Results as they come. If a worker cannot start or is killed the run ends; multiprocessing.Pool would wait for ever."""
+    try:
+        with ProcessPoolExecutor(workers, get_context('spawn'), start, checkpoints) as pool:
+            waiting = set()
+            for job in jobs:                            # a few grids in memory at a time
+                waiting.add(pool.submit(work, job))
+                if len(waiting) >= 2 * workers:
+                    ready, waiting = wait(waiting, return_when=FIRST_COMPLETED)
+                    yield from (r.result() for r in ready)
+            while waiting:
+                ready, waiting = wait(waiting, return_when=FIRST_COMPLETED)
+                yield from (r.result() for r in ready)
+    except BrokenProcessPool:
+        sys.exit('A worker could not start or was killed. An error of the start is printed above. '
+                 'If there is none, the memory ran out: use fewer --workers.')
+
+
+def digest(path):
+    with open(path, 'rb') as f:
+        return hashlib.file_digest(f, 'sha256').hexdigest()
+
+
+def settle(out, settings):
+    """One folder holds the maps of one model, shift and table of sides."""
+    path = f'{out}/settings.json'
+    old = None
+    if os.path.exists(path):
+        with open(path) as f:
+            old = json.load(f)
+    if old != settings and glob.glob(glob.escape(out) + '/*.tif'):
+        sys.exit(f'{out} holds maps made with {old or "unknown settings"}, not with {settings}. Name another folder.')
+    with open(path + '.part', 'w') as f:
+        json.dump(settings, f, indent=1)
+    os.replace(path + '.part', path)
+
+
 def save(path, image):
     """An interrupted write must not look like a finished file."""
     import tifffile
@@ -158,9 +213,10 @@ def work(job):
         if not mask.any():
             return name, 'no papyrus in the grid'
         read = lambda s: stack[reach - half + s:reach - half + s + DEPTH]
-        if control:
+        if control and not os.path.exists(f'{out}/{name}.reversed.tif'):
             save(f'{out}/{name}.reversed.tif', ink(read(-shift)[::-1]) * mask)
-        save(f'{out}/{name}.tif', ink(read(shift)) * mask)
+        if not os.path.exists(f'{out}/{name}.tif'):
+            save(f'{out}/{name}.tif', ink(read(shift)) * mask)
         return name, None
     except Exception as error:                          # one lost patch must not end the run
         return name, repr(error)[:200]
@@ -174,19 +230,21 @@ def main():
     ask.add_argument('--id', nargs='+')
     ask.add_argument('--shift', type=int, default=2)
     ask.add_argument('--control', action='store_true')
-    ask.add_argument('--workers', type=int, default=4)
+    ask.add_argument('--workers', type=int, default=1)
     a = ask.parse_args()
+    check([a.checkpoint])
     turned = {r['id']: r['mirrored'] == '1' for r in csv.DictReader(open(a.orientation))}
     os.makedirs(a.out, exist_ok=True)
-    skip = lambda n: os.path.exists(f'{a.out}/{n}.tif')
+    settle(a.out, {'model': os.path.basename(a.checkpoint), 'model_sha256': digest(a.checkpoint), 'shift': a.shift,
+                   'orientation_sha256': digest(a.orientation)})
+    skip = lambda n: all(os.path.exists(f'{a.out}/{n}{e}.tif') for e in ([''] + ['.reversed'] * a.control))
     jobs = ((*j, a.out, a.shift, a.control) for j in patches(a.atlas, turned, a.scroll, a.id, skip))
     begin, done, lost = time.time(), 0, []
-    with get_context('spawn').Pool(a.workers, start, (a.checkpoint,)) as pool:
-        for name, error in pool.imap_unordered(work, jobs):
-            done += error is None
-            if error:
-                lost.append(name)
-                print(name, error, flush=True)
+    for name, error in run(work, jobs, a.workers, start, (a.checkpoint,)):
+        done += error is None
+        if error:
+            lost.append(name)
+            print(name, error, flush=True)
     print(f'{done} patches read, {len(lost)} not, {time.time() - begin:.0f} s')
 
 
