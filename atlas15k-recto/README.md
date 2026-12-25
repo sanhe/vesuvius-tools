@@ -1,8 +1,8 @@
 # ATLAS-15k, read from the right side
 
-**Half of the surface patches in ATLAS-15k are mirrored. The tools here turn them the right way and read them for ink.**
+**The orientation test flags about half the patches in ATLAS-15k as mirrored. The tools here turn the flagged grids and read them for ink.**
 
-[ATLAS-15k](https://huggingface.co/datasets/Qualzz20/ATLAS-15k) holds 14,678 surface patches of 28 Herculaneum scrolls. In 7,381 of them the columns of the grid run the wrong way for a reader on the written side. The picture is then flipped left to right, and the layers run from the back of the sheet to the front. An ink model fed with such a stack drops almost to chance, and nothing warns you.
+[ATLAS-15k](https://huggingface.co/datasets/Qualzz20/ATLAS-15k) holds 14,678 surface patches of 28 Herculaneum scrolls. The estimated direction is reversed on 7,381 grids. Of all 14,678 estimates, 1,162 are uncertain. The picture is then flipped left to right, and the layers run from the back of the sheet to the front. In the test below, Reader V3 and V4 performed close to chance on average on these stacks.
 
 ![Reader V4 before and after the turn, on four scrolls](before_after.png)
 
@@ -38,7 +38,9 @@ By scroll, Reader V3 on the mirrored patches:
 | Ink and blank in the reference | Above 0.5 and below 0.25; what lies between was left out | Above 0.5 and all the rest |
 | Layers read | Centred on the surface | Moved 2 voxels to the gap |
 
-The change of rules does not make the gain. 57 mirrored patches of the second test had not been scored in the first (`in_first_test` is 0 in `data/turn_test.csv`). On these, Reader V4 goes from 0.544 to 0.722 and Reader V3 from 0.518 to 0.751.
+The gain also appears on 57 mirrored patches absent from the first test (`in_first_test` is 0 in `data/turn_test.csv`). On these, Reader V4 goes from 0.544 to 0.722 and Reader V3 from 0.518 to 0.751. These patches were scored under the second rules only, so they cannot isolate the effect of changing the rules.
+
+PHerc. 139 contributes 269 of the 299 test patches and 52 of the 57 new mirrored patches. On all 28 mirrored patches outside PHerc. 139, V4 rises from 0.604 to 0.703 and V3 from 0.587 to 0.724. The intervals above describe variation across patches. They do not measure uncertainty across scrolls.
 
 Reading every stack in both layer orders and keeping the better map gets nearly the same scores, at twice the cost. The letters then still come out mirrored.
 
@@ -54,7 +56,7 @@ The gain shows against a reference map, not in the amount of ink that a model dr
 | `evaluate_turn.py`, `data/turn_test.csv` | The test above: the code, and its scores for each of the 299 patches |
 | `data/blank_test.csv` | Ink shares in the reference map and in Reader V4 for the 109 controls and 299 test patches below |
 | `data/ink_summary.csv` | How much signal each of 4,682 patches shows, from 13 scrolls in which no text has been read |
-| [Release files](https://github.com/sanhe/vesuvius-tools/releases) `PHerc*.zip` | The ink maps of these 4,682 patches, one archive per scroll |
+| [Release files](https://github.com/sanhe/vesuvius-tools/releases) `PHerc*.zip` | Planned archives of these 4,682 maps, one per scroll |
 | `test_orient_atlas.py` | Offline test on a made-up scroll: `python -m unittest test_orient_atlas` |
 
 ## Use it
@@ -119,7 +121,7 @@ All published segment meshes on which text reads the right way round share one r
 - For nine scrolls the axis comes from the umbilicus file in the open bucket. The file of PHerc. 139 belongs to another scan and needs its transform, and the one of PHerc. 1451 needs a new scale.
 - For the other 19 an axis is fitted to the grid normals and to the scan itself: the open gap in front of the written side is darker than the papyrus behind it.
 
-**Checks.** 415 patches lie on published meshes, and all 415 agree. A second matching with new code found 451 patches on meshes, and all 451 agree. On the nine scrolls with a file, the fit agrees with it on 78 to 100 per cent of the patches. A rerun on another machine gave the same side on all 541 patches of PHerc. 841 and on 1,457 of 1,477 of PHerc. 1447. Of the 20 that differ, 16 were unsure in at least one run.
+**Checks.** The 415 mesh matches recorded in the orientation table agree with its direction estimates. A second run reported agreement on 451 matches. Its individual matches are unavailable for verification. On the nine scrolls with a file, the fit agrees with it on 78 to 100 per cent of the patches. A rerun on another machine gave the same side on all 541 patches of PHerc. 841 and on 1,457 of 1,477 of PHerc. 1447. Of the 20 that differ, 16 were unsure in at least one run.
 
 **Weak spots.** On 1,162 patches the axis lies nearly sideways, so the side is unsure: `towards` is between −0.3 and 0.3. For these, read both orders. PHerc. 268 and 490B rest on weak scan contrast.
 
@@ -142,11 +144,11 @@ All published segment meshes on which text reads the right way round share one r
 
 ## Ink on the turned patches, and how far to trust it
 
-Reader V4 was run on every patch of 13 scrolls, all turned. The maps are in the [release files](https://github.com/sanhe/vesuvius-tools/releases), and `ink_atlas.py` makes them again. **In these 4,682 maps we saw no row of text and confirmed no letter.** They are meant for choosing where to grow a larger surface. Seven of the 13 scrolls, with 3,109 of the maps, are in the set of the 2027 Grand Prize: PHerc. 125, 191, 257, 268, 813, 826 and 1218.
+Reader V4 was run on every patch of 13 scrolls, all turned. `ink_atlas.py` can rebuild the maps. Check the [releases](https://github.com/sanhe/vesuvius-tools/releases) for available archives. **In these 4,682 maps we saw no row of text and confirmed no letter.** They are meant for choosing where to grow a larger surface. Seven of the 13 scrolls, with 3,109 of the maps, are in the set of the 2027 Grand Prize: PHerc. 125, 191, 257, 268, 813, 826 and 1218.
 
 **Do not train on all of these maps if you enter the 3D Ink Detection Prize.** 929 of them lie in the part of the seven scrolls that the prize keeps for its evaluation, and no data from there may be used in training. In `ink_summary.csv` they have 0 under `3DINK_PRIZE_ALLOWED`, a flag copied from ATLAS-15k. It covers the surface of a patch; check the layers around it yourself. The [rules of the prize](https://scrollprize.org/prizes#3d-ink-detection-prize) decide.
 
-A stroke on one patch is weak evidence. For a control, we took 109 patches of PHerc. 139 where the reference map from the 2.399 µm scan marked less than 2% of the patch as ink. It marked some ink on 85 of them. The 14% below measures how often Reader V4 passed the threshold on these controls. It cannot tell us the false positive rate on blank papyrus.
+A stroke on one patch is weak evidence. For a control, we took 109 patches of PHerc. 139 where the reference map from the 2.399 µm scan marked less than 2% of the patch as ink. It marked some ink on 85 of them. Reader V4 also passed the threshold on two of the 24 whose reference ink fraction rounds to zero in the table. The 14% below measures how often Reader V4 passed the threshold on these controls. It cannot tell us the false positive rate on blank papyrus.
 
 | Group | Patches | Reader V4 above 0.6 on more than 1% of the surface |
 | --- | --- | --- |
