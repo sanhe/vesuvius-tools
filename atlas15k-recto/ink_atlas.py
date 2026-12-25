@@ -16,11 +16,12 @@ ink model of the villa repository on them. The result is OUT_DIR/<id>.tif, 8 bit
            so start with one and watch it.
 Finished files are skipped, so a run can be stopped and resumed. OUT_DIR/settings.json
 names the model, the shift and the table of sides, and a run with others stops there.
-Nothing else is kept on disk except the maps.
+If any patch fails, the other patches are still processed. The command then exits
+with status 1. Run it again with the same arguments to retry the missing maps.
 
-A patch is about 4 x 3 mm. It can show a stroke, never a row of letters, and the
-models draw clean strokes on blank papyrus too. Use a map to choose where to grow
-a larger surface. It does not prove a letter.
+A patch is about 4 x 3 mm. Models can draw clean strokes even on patches with
+very little ink in the reference map. Use a map to choose where to grow a larger
+surface. It does not prove a letter.
 
 ATLAS_DIR holds the parquet files of huggingface.co/datasets/Qualzz20/ATLAS-15k.
 CHECKPOINT was tested with Reader V4 and V3 (depth 17). Set VILLA to a clone of
@@ -38,6 +39,12 @@ from orient_atlas import session
 CHUNK = 128
 CORNERS = [np.array(c) for c in np.ndindex(2, 2, 2)]
 MODEL = DEPTH = FAST = None
+
+
+def orientations(path):
+    """Keep only known sides. Each command reports any selected patches without one."""
+    with open(path, newline='') as f:
+        return {r['id']: r['mirrored'] for r in csv.DictReader(f) if r['mirrored'] in ('0', '1')}
 
 
 def patches(atlas, turned, scrolls, ids, skip):
@@ -233,19 +240,38 @@ def main():
     ask.add_argument('--workers', type=int, default=1)
     a = ask.parse_args()
     check([a.checkpoint])
-    turned = {r['id']: r['mirrored'] == '1' for r in csv.DictReader(open(a.orientation))}
+    turned = {name: side == '1' for name, side in orientations(a.orientation).items()}
     os.makedirs(a.out, exist_ok=True)
     settle(a.out, {'model': os.path.basename(a.checkpoint), 'model_sha256': digest(a.checkpoint), 'shift': a.shift,
                    'orientation_sha256': digest(a.orientation)})
-    skip = lambda n: all(os.path.exists(f'{a.out}/{n}{e}.tif') for e in ([''] + ['.reversed'] * a.control))
+    matched = set()
+
+    def skip(name):
+        matched.add(name)
+        if name not in turned:
+            return True
+        return os.path.exists(f'{a.out}/{name}.tif') and (
+            not a.control or os.path.exists(f'{a.out}/{name}.reversed.tif'))
+
     jobs = ((*j, a.out, a.shift, a.control) for j in patches(a.atlas, turned, a.scroll, a.id, skip))
-    begin, done, lost = time.time(), 0, []
+    begin, done, failed = time.time(), 0, 0
     for name, error in run(work, jobs, a.workers, start, (a.checkpoint,)):
-        done += error is None
-        if error:
-            lost.append(name)
-            print(name, error, flush=True)
-    print(f'{done} patches read, {len(lost)} not, {time.time() - begin:.0f} s')
+        if error is None:
+            done += 1
+        else:
+            failed += 1
+            print(name, error, file=sys.stderr, flush=True)
+    if not matched:
+        sys.exit(f'No matching patches in {a.atlas}. Check the atlas directory and filters.')
+    for name in sorted(matched - turned.keys()):
+        print(name, 'missing or invalid orientation', file=sys.stderr)
+        failed += 1
+    for name in sorted(set(a.id or []) - matched):
+        print(name, 'not found in the selected patches', file=sys.stderr)
+        failed += 1
+    print(f'{done} patches read, {failed} failed, {time.time() - begin:.0f} s')
+    if failed:
+        sys.exit(f'Incomplete run ({failed} failed). Rerun to retry missing maps.')
 
 
 if __name__ == '__main__':

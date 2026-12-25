@@ -52,12 +52,14 @@ The gain shows against a reference map, not in the amount of ink that a model dr
 | `orient_atlas.py` | Finds the side of a patch, also in scrolls without an axis file, and exports turned patches as tifxyz |
 | `ink_atlas.py` | Turns the patches, streams the scan and writes ink maps. No GPU and no download of a scan needed |
 | `evaluate_turn.py`, `data/turn_test.csv` | The test above: the code, and its scores for each of the 299 patches |
-| `data/blank_test.csv` | Ink in the reference and in Reader V4 for blank and inked patches, see below |
+| `data/blank_test.csv` | Ink shares in the reference map and in Reader V4 for the 109 controls and 299 test patches below |
 | `data/ink_summary.csv` | How much signal each of 4,682 patches shows, from 13 scrolls in which no text has been read |
 | [Release files](https://github.com/sanhe/vesuvius-tools/releases) `PHerc*.zip` | The ink maps of these 4,682 patches, one archive per scroll |
 | `test_orient_atlas.py` | Offline test on a made-up scroll: `python -m unittest test_orient_atlas` |
 
 ## Use it
+
+Run the commands below from `atlas15k-recto` with Python 3.11 or later.
 
 ```bash
 pip install -r requirements.txt
@@ -89,7 +91,7 @@ Make ink maps of one scroll. `--control` also reads the layers backwards, where 
 VILLA=villa python ink_atlas.py atlas/data data/atlas15k_orientation.csv reader/reader-v4.pth maps --scroll PHerc0257 --control
 ```
 
-The map is an 8-bit TIFF with one pixel per voxel, two per tifxyz node. A stopped run can be resumed, also to add `--control` later. A folder holds the maps of one model, shift and table of sides, and a run with others stops.
+The map is an 8-bit TIFF with one pixel per voxel, two per tifxyz node. A folder holds the maps of one model, shift and table of sides. If a patch fails, the tool reports its ID, finishes the other patches and exits with status 1. Run the same command again to retry missing maps. Finished maps are skipped, so you can also add `--control` later.
 
 One worker is the default. **A worker can need 10 GB of memory:** on an Apple M4 one peaked at 7.4 GB after a single patch and at 9.6 GB after ten patches of all sizes. There, ten patches with `--control` took 159 seconds. With `--workers 4` on four CPU cores with AMX a patch takes about one second; the memory was not measured there. Four patches with 2 to 3% of ink, read on the M4, matched `ink_summary.csv` to within 0.0005.
 
@@ -99,6 +101,8 @@ Repeat the test. The first step downloads 200 MB of meshes and maps and takes ab
 python evaluate_turn.py reference atlas/data reference.npz
 VILLA=villa python evaluate_turn.py score atlas/data data/atlas15k_orientation.csv reference.npz turn_test.csv reader/reader-v4.pth
 ```
+
+The `score` command replaces `turn_test.csv` and prints the means only when every reference patch has a score. If a patch fails or is missing, the command exits with status 1 and saves any successful rows in `turn_test.csv.partial`. If no patch scores, it writes no CSV.
 
 On an Apple M4, five patches took 84 seconds with one worker. Their scores matched `data/turn_test.csv` to within 0.0015.
 
@@ -142,15 +146,17 @@ Reader V4 was run on every patch of 13 scrolls, all turned. The maps are in the 
 
 **Do not train on all of these maps if you enter the 3D Ink Detection Prize.** 929 of them lie in the part of the seven scrolls that the prize keeps for its evaluation, and no data from there may be used in training. In `ink_summary.csv` they have 0 under `3DINK_PRIZE_ALLOWED`, a flag copied from ATLAS-15k. It covers the surface of a patch; check the layers around it yourself. The [rules of the prize](https://scrollprize.org/prizes#3d-ink-detection-prize) decide.
 
-A clean stroke on one patch proves nothing. We measured this on PHerc. 139, where the published ink map of the 2.399 µm scan shows which patches are blank:
+A stroke on one patch is weak evidence. For a control, we took 109 patches of PHerc. 139 where the reference map from the 2.399 µm scan marked less than 2% of the patch as ink. It marked some ink on 85 of them. The 14% below measures how often Reader V4 passed the threshold on these controls. It cannot tell us the false positive rate on blank papyrus.
 
-| | Patches | More than 1% of the surface above 0.6 |
+| Group | Patches | Reader V4 above 0.6 on more than 1% of the surface |
 | --- | --- | --- |
-| Blank patches of PHerc. 139 | 109 | 14%, 95% interval 9 to 21% |
-| Patches with ink, four read scrolls | 299 | 46% |
+| PHerc. 139 controls, less than 2% reference ink | 109 | 15 of 109 (14%), 95% interval 9 to 21% |
+| Four read scrolls, 2 to 98% reference ink | 299 | 139 of 299 (46%) |
 | The 13 scrolls | 4,682 | 0 to 18% by scroll |
 
-So a mark on one patch is weak evidence, and more than half of the patches with ink get none. That share tells inked from blank patches of PHerc. 139 with an AUC of 0.70. The highest shares among the 13 scrolls, 18% on PHerc. 813 and 15% on PHerc. 826, lie within the interval of blank papyrus.
+On PHerc. 139, the share of the surface above 0.6 distinguishes the test patches from the controls with an AUC of 0.70. The highest rates among the 13 scrolls, 18% on PHerc. 813 and 15% on PHerc. 826, lie within the interval for the controls.
+
+In `ink_summary.csv`, `share_above_0.6` is the fraction of pixels above 153 in the 8-bit map. `p97` is the 97th percentile divided by 255. Both use only pixels where the CT value at the unshifted surface is above zero.
 
 ## Limits
 

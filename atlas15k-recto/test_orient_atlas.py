@@ -181,11 +181,7 @@ class Ink(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
-        grid = patch(0, 1000, 900, False)
-        pq.write_table(pa.Table.from_pylist([dict(id='P-0', scroll='P', scan='https://example.org/volumes/1.zarr/0',
-                                                  **{c: grid[..., i].tolist() for i, c in enumerate('xyz')})]), self.path('a.parquet'))
-        with open(self.path('side.csv'), 'w') as f:
-            f.write('id,mirrored\nP-0,0\n')
+        self.atlas('P-0')
         for name in ('one.pth', 'two.pth'):
             with open(self.path(name), 'w') as f:
                 f.write(name)
@@ -193,6 +189,16 @@ class Ink(unittest.TestCase):
 
     def path(self, name):
         return os.path.join(self.dir.name, name)
+
+    def atlas(self, *names):
+        grid = patch(0, 1000, 900, False)
+        coordinates = {c: grid[..., i].tolist() for i, c in enumerate('xyz')}
+        rows = [dict(id=name, scroll='P', scan='https://example.org/volumes/1.zarr/0', **coordinates)
+                for name in names]
+        pq.write_table(pa.Table.from_pylist(rows), self.path('a.parquet'))
+        with open(self.path('side.csv'), 'w') as f:
+            f.write('id,mirrored\n')
+            f.writelines(f'{name},0\n' for name in names)
 
     def read(self, *words, model='one.pth'):
         """Runs main in this process, with a made-up model and scan. Returns how many maps it computed."""
@@ -213,6 +219,84 @@ class Ink(unittest.TestCase):
         self.assertEqual(self.read('--control'), 1)
         self.assertTrue(os.path.exists(self.path('maps/P-0.reversed.tif')))
         self.assertEqual(self.read('--control'), 0)
+
+    def test_failed_map_does_not_stop_later_patches(self):
+        self.atlas('P-0', 'P-1')
+        save = ink_atlas.save
+
+        def fail_first(path, image):
+            if path.endswith('P-0.tif'):
+                raise OSError('disk full')
+            save(path, image)
+
+        with mock.patch.object(ink_atlas, 'save', fail_first), contextlib.redirect_stderr(io.StringIO()) as errors, \
+                self.assertRaisesRegex(SystemExit, 'Incomplete'):
+            self.read()
+        self.assertIn('P-0', errors.getvalue())
+        self.assertIn('disk full', errors.getvalue())
+        self.assertTrue(os.path.exists(self.path('maps/P-1.tif')))
+        self.assertEqual(self.read(), 1)                # only the failed patch needs another try
+        self.assertEqual(self.read(), 0)
+
+    def test_no_map_written_is_a_failure_unless_already_done(self):
+        with mock.patch.object(ink_atlas, 'save', side_effect=OSError('disk full')), \
+                contextlib.redirect_stderr(io.StringIO()), self.assertRaisesRegex(SystemExit, 'Incomplete'):
+            self.read()
+        with self.assertRaisesRegex(SystemExit, 'No matching patches'):
+            self.read('--id', 'absent')
+
+    def score(self, references):
+        np.savez(self.path('ref.npz'), **references)
+        args = ['x', 'score', self.dir.name, self.path('side.csv'), self.path('ref.npz'),
+                self.path('scores.csv'), self.path('one.pth')]
+        layers = (np.zeros((21, 3, 3), np.uint8), np.ones((3, 3), bool))
+        with mock.patch('sys.argv', args), mock.patch.dict(os.environ, VILLA=self.path('villa')), \
+                mock.patch.object(ink_atlas, 'run', lambda work, jobs, *_: map(work, jobs)), \
+                mock.patch.object(evaluate_turn, 'MODELS', [(None, 17)]), \
+                mock.patch.object(ink_atlas, 'layers', return_value=layers), \
+                mock.patch.object(ink_atlas, 'ink', lambda x: x[0]), contextlib.redirect_stdout(io.StringIO()):
+            evaluate_turn.main()
+
+    def test_incomplete_scores_preserve_the_last_complete_csv(self):
+        self.atlas('P-0', 'P-1')
+        valid = np.eye(2)
+        output = self.path('scores.csv')
+        with open(output, 'w') as f:
+            f.write('previous run\n')
+        with contextlib.redirect_stderr(io.StringIO()) as errors, self.assertRaisesRegex(SystemExit, '1 of 2'):
+            self.score({'P-0': np.zeros_like(valid), 'P-1': valid})
+        self.assertIn('P-0', errors.getvalue())
+        self.assertIn('AUC', errors.getvalue())
+        with open(output) as f:
+            self.assertEqual(f.read(), 'previous run\n')
+        with open(output + '.partial') as f:
+            self.assertEqual([r['id'] for r in csv.DictReader(f)], ['P-1'])
+        self.score({'P-0': valid, 'P-1': valid})
+        with open(output) as f:
+            self.assertEqual([r['id'] for r in csv.DictReader(f)], ['P-0', 'P-1'])
+        self.assertFalse(os.path.exists(output + '.partial'))
+
+    def test_only_patches_with_a_known_side_are_processed(self):
+        self.atlas('P-0', 'P-1', 'P-2')
+        with open(self.path('side.csv'), 'w') as f:
+            f.write('id,mirrored\nP-1,unknown\nP-2,0\n')
+        with contextlib.redirect_stderr(io.StringIO()) as errors, self.assertRaisesRegex(SystemExit, 'Incomplete'):
+            self.read()
+        self.assertIn('P-0', errors.getvalue())
+        self.assertIn('P-1', errors.getvalue())
+        self.assertEqual(sorted(os.listdir(self.path('maps'))), ['P-2.tif', 'settings.json'])
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaisesRegex(SystemExit, '1 of 3'):
+            self.score({name: np.eye(2) for name in ('P-0', 'P-1', 'P-2')})
+        with open(self.path('scores.csv.partial')) as f:
+            self.assertEqual([r['id'] for r in csv.DictReader(f)], ['P-2'])
+
+    def test_no_scores_never_writes_a_header_only_csv(self):
+        for refs in ({}, {'P-0': np.zeros((2, 2))}, {'absent': np.eye(2)}):
+            with self.subTest(ids=list(refs)), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as failure:
+                self.score(refs)
+            self.assertNotIn(failure.exception.code, (None, 0))
+            self.assertFalse(os.path.exists(self.path('scores.csv')))
+            self.assertFalse(os.path.exists(self.path('scores.csv.partial')))
 
     def test_a_folder_keeps_one_setting(self):
         self.read()

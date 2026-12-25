@@ -10,6 +10,8 @@ reference  finds the patches that lie on a published segment mesh and samples th
 score      reads each of these patches from the published side and from the other
            side, with every checkpoint, and writes the pixel ROC AUC of both to
            OUT.csv. Then it prints the means with a 95% bootstrap interval.
+           If a patch fails or is missing, score finishes the other patches and
+           exits with status 1. Any successful rows go to OUT.csv.partial.
 
 The rules. They were written for this second test, after the scores of a first one
 were known. README.md lists what changed.
@@ -133,6 +135,8 @@ def ids(atlas, scroll):
 def auc(truth, score):
     from scipy.stats import rankdata
     n, m = truth.sum(), (~truth).sum()
+    if not n or not m:
+        raise ValueError('AUC needs both ink and background on the matched nodes')
     return (rankdata(score)[truth].sum() - n * (n + 1) / 2) / (n * m)
 
 
@@ -200,22 +204,37 @@ def main():
     ink_atlas.check(a.checkpoint)
     with np.load(a.reference) as f:
         truth = dict(f)
-    side = {r['id']: r['mirrored'] for r in csv.DictReader(open(a.orientation))}
+    if not truth:
+        sys.exit(f'No reference patches in {a.reference}.')
+    side = ink_atlas.orientations(a.orientation)
     head = ['id', 'scroll', 'mirrored'] + [f'{m}_{x}' for m in models for x in ('published', 'other_side')]
     rows, begin = [], time.time()
-    jobs = ((*j, truth[j[0]]) for j in ink_atlas.patches(a.atlas, dict.fromkeys(truth), None, set(truth), lambda n: False))
+    pending = set(truth)
+    grids = ink_atlas.patches(a.atlas, dict.fromkeys(truth), None, truth.keys(), lambda n: n not in side)
+    jobs = ((name, scan, grid, truth[name]) for name, scan, grid in grids)
     for k, (name, scores, error) in enumerate(ink_atlas.run(work, jobs, a.workers, start, a.checkpoint), 1):
+        if name not in pending:
+            sys.exit(f'Duplicate patch in the atlas: {name}')
+        pending.remove(name)
         if k % 25 == 0:
             print(f'{k} of {len(truth)}, {time.time() - begin:.0f} s', flush=True)
-        if error:
-            print(name, error, flush=True)
+        if error is not None:
+            print(name, error, file=sys.stderr, flush=True)
         else:
             rows.append(dict(zip(head, [name, name.split('-')[0], side[name], *(f'{v:.4f}' for v in scores)])))
+    for name in sorted(pending):
+        print(name, 'missing from the atlas' if name in side else 'missing or invalid orientation', file=sys.stderr)
+    if not rows:
+        sys.exit(f'No patches scored out of {len(truth)}. No CSV written.')
     rows.sort(key=lambda r: r['id'])
-    with open(a.out, 'w', newline='') as f:
+    partial = a.out + '.partial'
+    with open(partial, 'w', newline='') as f:
         w = csv.DictWriter(f, head, lineterminator='\n')
         w.writeheader()
         w.writerows(rows)
+    if len(rows) != len(truth):
+        sys.exit(f'Incomplete scores. {len(rows)} of {len(truth)} patches scored. See {partial}.')
+    os.replace(partial, a.out)
     print(f'{len(rows)} patches, {time.time() - begin:.0f} s')
     summary(rows, models)
 
