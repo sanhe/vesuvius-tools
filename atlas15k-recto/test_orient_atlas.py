@@ -97,6 +97,13 @@ class Turn(unittest.TestCase):
         np.testing.assert_array_equal(mask[:, ::-1], turned)
         np.testing.assert_allclose(one[::-1, :, ::-1].astype(int), two.astype(int), atol=1)
 
+    def test_failed_listing_is_not_an_empty_folder(self):
+        import requests
+        refused = requests.Response()
+        refused.status_code, refused._content = 503, b'<Error><Code>SlowDown</Code></Error>'
+        with mock.patch('requests.get', return_value=refused), self.assertRaises(requests.HTTPError):
+            evaluate_turn.listing('PHerc0841/segments/')
+
     def test_auc(self):
         truth = np.array([0, 0, 1, 1], bool)
         self.assertEqual(evaluate_turn.auc(truth, np.array([1, 2, 3, 4])), 1)

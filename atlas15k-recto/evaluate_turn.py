@@ -35,7 +35,9 @@ def listing(prefix):
     import requests
     found, more = [], {}
     while True:
-        text = requests.get(BUCKET, params={'list-type': 2, 'prefix': prefix, 'delimiter': '/', **more}, timeout=60).text
+        answer = requests.get(BUCKET, params={'list-type': 2, 'prefix': prefix, 'delimiter': '/', **more}, timeout=60)
+        answer.raise_for_status()                                          # an error page would read as an empty folder
+        text = answer.text
         found += re.findall(r'<Key>(.*?)</Key>', text)
         found += [p for p in re.findall(r'<Prefix>(.*?)</Prefix>', text) if p != prefix]
         token = re.search(r'<NextContinuationToken>(.*?)<', text)
