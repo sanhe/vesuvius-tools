@@ -1,11 +1,12 @@
 """Offline test on a made-up scroll: python -m unittest discover atlas15k-recto"""
-import csv, json, os, sys, tempfile, unittest
+import contextlib, csv, http.server, io, json, os, subprocess, sys, tempfile, threading, unittest
 from unittest import mock
 import numpy as np
 import pyarrow as pa, pyarrow.parquet as pq
 import tifffile
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
 import evaluate_turn, ink_atlas
 import orient_atlas as tool
 
@@ -61,6 +62,12 @@ class Orient(unittest.TestCase):
             return (-12. if outward else 12.) * (1 if rng.random() < .8 else -1)
         with mock.patch.object(tool, 'gap_side', gap):
             tool.orient(self.dir.name, 'P', self.path('out.csv'))
+            with mock.patch.object(tool, 'fit_axis', lambda centre, normal, ct: measured.append(np.isfinite(ct).sum()) or normal[:, 0]):
+                measured = []
+                for words in (['--sample', '7'], []):
+                    with mock.patch('sys.argv', ['x', 'orient', self.dir.name, 'P', self.path('few.csv'), *words]):
+                        tool.main()
+        self.assertEqual(measured, [7, 200])
         found = self.table()
         self.assertGreater(np.mean([found[k] == v for k, v in self.truth.items()]), .97)
 
@@ -68,7 +75,7 @@ class Orient(unittest.TestCase):
         with open(self.path('out.csv'), 'w', newline='') as f:
             w = csv.writer(f); w.writerow(['id', 'mirrored']); w.writerows([k, int(v)] for k, v in self.truth.items())
         pick = [next(k for k, v in self.truth.items() if v is want) for want in (True, False)]
-        tool.export(self.dir.name, self.path('out.csv'), self.path('tifxyz'), *pick)
+        tool.export(self.dir.name, self.path('out.csv'), self.path('tifxyz'), pick)
         for name in pick:
             folder = self.path(f'tifxyz/{name}.tifxyz')
             grid = np.stack([tifffile.imread(f'{folder}/{c}.tif') for c in 'xyz'], -1)
@@ -97,18 +104,135 @@ class Turn(unittest.TestCase):
         np.testing.assert_array_equal(mask[:, ::-1], turned)
         np.testing.assert_allclose(one[::-1, :, ::-1].astype(int), two.astype(int), atol=1)
 
+    def test_layers_run_from_the_papyrus_to_the_axis(self):
+        """On a grid that is not mirrored. VC3D renders the same order only with --flip-normals."""
+        def chunk(self, url, timeout):
+            _, y, x = (np.arange(128.) + 128 * int(k) for k in url.split('/')[-3:])
+            away = np.hypot(x - AXIS[0], y[:, None] - AXIS[1])
+            return mock.Mock(status_code=200, content=np.broadcast_to(np.clip(away - 800, 0, 255), 3 * (128,)).astype(np.uint8).tobytes())
+        with mock.patch('requests.Session.get', chunk):
+            stack, mask = ink_atlas.layers('https://example.org', patch(1, 1000, 900, False)[..., ::-1], range(-4, 5))
+        np.testing.assert_allclose(np.diff(stack[:, mask].mean(1)), -1, atol=.2)              # layers are whole grey levels
+
     def test_failed_listing_is_not_an_empty_folder(self):
         import requests
         refused = requests.Response()
         refused.status_code, refused._content = 503, b'<Error><Code>SlowDown</Code></Error>'
-        with mock.patch('requests.get', return_value=refused), self.assertRaises(requests.HTTPError):
+        with mock.patch('requests.Session.get', return_value=refused), self.assertRaises(requests.HTTPError):
             evaluate_turn.listing('PHerc0841/segments/')
+
+    def test_two_models_of_one_name_are_refused(self):
+        with mock.patch('sys.argv', ['x', 'score', 'atlas', 'side.csv', 'ref.npz', 'out.csv', 'a/best.pth', 'b/best.pth']), \
+                self.assertRaisesRegex(SystemExit, 'same file name'):
+            evaluate_turn.main()
 
     def test_auc(self):
         truth = np.array([0, 0, 1, 1], bool)
         self.assertEqual(evaluate_turn.auc(truth, np.array([1, 2, 3, 4])), 1)
         self.assertEqual(evaluate_turn.auc(truth, np.array([5, 5, 5, 5])), .5)
         self.assertEqual(evaluate_turn.auc(truth, np.array([1, 3, 2, 4])), .75)
+
+
+class Bucket(unittest.TestCase):
+    """The scan server, played by a server on this machine."""
+    def serve(self, *codes):
+        """Answers with these codes, the last one for ever, and with a block of the value 7 on 200."""
+        codes, self.asked = list(codes), []
+
+        class Answer(http.server.BaseHTTPRequestHandler):
+            def do_GET(answer):
+                self.asked.append(answer.path)
+                code = codes.pop(0) if len(codes) > 1 else codes[0]
+                body = bytes([7]) * 128 ** 3 if code == 200 else b''
+                answer.send_response(code)
+                answer.send_header('Content-Length', str(len(body)))
+                answer.end_headers()
+                answer.wfile.write(body)
+
+            def log_message(answer, *_):
+                pass
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Answer)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        tool.LOCAL.__dict__.clear()
+        return f'http://127.0.0.1:{server.server_port}/scan.zarr/0'
+
+    def test_a_busy_server_is_asked_again(self):
+        self.assertEqual(tool.session().get(self.serve(503, 200)).status_code, 200)
+        self.assertEqual(len(self.asked), 2)
+
+    def test_a_missing_scan_is_an_error(self):
+        """An empty map of a scan that is not there would pass for blank papyrus."""
+        grid = patch(0, 1000, 900, False)
+        point, normal = tool.frame(grid)
+        with self.assertRaises(FileNotFoundError):
+            tool.gap_side(self.serve(404), point, normal)
+        with self.assertRaises(FileNotFoundError):
+            ink_atlas.layers(self.serve(404), grid[..., ::-1], range(3))
+
+    def test_one_absent_block_is_not(self):
+        stack, mask = ink_atlas.layers(self.serve(404, 200), patch(0, 1000, 900, False)[..., ::-1], range(3))
+        self.assertGreater(len(self.asked), 1)
+        self.assertEqual(stack.max(), 7)
+
+
+class Ink(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        grid = patch(0, 1000, 900, False)
+        pq.write_table(pa.Table.from_pylist([dict(id='P-0', scroll='P', scan='https://example.org/volumes/1.zarr/0',
+                                                  **{c: grid[..., i].tolist() for i, c in enumerate('xyz')})]), self.path('a.parquet'))
+        with open(self.path('side.csv'), 'w') as f:
+            f.write('id,mirrored\nP-0,0\n')
+        for name in ('one.pth', 'two.pth'):
+            with open(self.path(name), 'w') as f:
+                f.write(name)
+        os.makedirs(self.path('villa/vesuvius/src/vesuvius/ink_detection'))
+
+    def path(self, name):
+        return os.path.join(self.dir.name, name)
+
+    def read(self, *words, model='one.pth'):
+        """Runs main in this process, with a made-up model and scan. Returns how many maps it computed."""
+        computed = []
+        with mock.patch('sys.argv', ['x', self.dir.name, self.path('side.csv'), self.path(model), self.path('maps'), *words]), \
+                mock.patch.dict(os.environ, VILLA=self.path('villa')), \
+                mock.patch.object(ink_atlas, 'run', lambda work, jobs, *_: map(work, jobs)), \
+                mock.patch.object(ink_atlas, 'DEPTH', 17), \
+                mock.patch.object(ink_atlas, 'layers', lambda scan, grid, d: (np.zeros((len(d), 9, 9), np.uint8), np.ones((9, 9), bool))), \
+                mock.patch.object(ink_atlas, 'ink', lambda x: computed.append(1) or x[0]), \
+                contextlib.redirect_stdout(io.StringIO()):
+            ink_atlas.main()
+        return len(computed)
+
+    def test_control_after_a_run_without_it(self):
+        self.assertEqual(self.read(), 1)
+        self.assertEqual(self.read(), 0)
+        self.assertEqual(self.read('--control'), 1)
+        self.assertTrue(os.path.exists(self.path('maps/P-0.reversed.tif')))
+        self.assertEqual(self.read('--control'), 0)
+
+    def test_a_folder_keeps_one_setting(self):
+        self.read()
+        for words, model in ((['--shift', '0'], 'one.pth'), ([], 'two.pth')):
+            with self.assertRaisesRegex(SystemExit, 'another folder'):
+                self.read(*words, model=model)
+
+    def test_a_worker_that_cannot_start_ends_the_run(self):
+        """Both files exist, but one is no model. multiprocessing.Pool started new workers for ever."""
+        done = subprocess.run([sys.executable, os.path.join(HERE, 'ink_atlas.py'), self.dir.name, self.path('side.csv'),
+                               self.path('one.pth'), self.path('maps')], env={**os.environ, 'VILLA': self.path('villa')},
+                              capture_output=True, text=True, timeout=120)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn('could not start', done.stderr)
+
+    def test_a_wrong_path_is_named(self):
+        with self.assertRaisesRegex(SystemExit, 'no model at'):
+            self.read(model='three.pth')
+        with mock.patch.dict(os.environ, VILLA=self.path('nowhere')), self.assertRaisesRegex(SystemExit, 'set VILLA'):
+            ink_atlas.check([self.path('one.pth')])
 
 
 if __name__ == '__main__':

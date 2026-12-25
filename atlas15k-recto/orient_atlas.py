@@ -1,6 +1,6 @@
 """Find and undo the mirrored grids of the ATLAS-15k surface patches.
 
-usage: orient_atlas.py orient ATLAS_DIR SCROLL OUT.csv [UMBILICUS.json] [SAMPLE]
+usage: orient_atlas.py orient ATLAS_DIR SCROLL OUT.csv [--umbilicus FILE.json | --sample 200]
        orient_atlas.py export ATLAS_DIR ORIENTATION.csv OUT_DIR ID [ID ...]
 
 A grid is mirrored when cross(columns, rows), in x y z, points to the scroll
@@ -11,23 +11,34 @@ the layers of a rendered stack run backwards.
 orient writes one row per patch: mirrored (0 or 1), towards (cosine between the
 grid normal and the way to the axis; near 0 means unsure) and ct (grey levels,
 positive when the CT shows the gap on the side the normal points to; empty where
-it was not measured). With UMBILICUS, an axis file in the frame of the same scan,
+it was not measured). With --umbilicus, an axis file in the frame of the same scan,
 the axis is read from it. Check the frame: the file of PHerc. 139 in the open
 bucket belongs to the 2.399 um scan and needs that scan's transform.
 Without it, the axis is fitted to the grid normals and to the CT on both sides of
-up to SAMPLE patches (200 by default), streamed at half resolution.
+up to --sample patches (200 by default), streamed at half resolution.
 export writes patches as tifxyz folders with the mirrored ones turned, so that
 one setting reads all of them from the written side.
 ATLAS_DIR holds the parquet files of huggingface.co/datasets/Qualzz20/ATLAS-15k.
 Needs numpy and pyarrow; for the fit also requests and torch; for export
 also tifffile.
 """
-import csv, glob, json, os, sys, threading
+import argparse, csv, glob, json, os, sys, threading
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 
 OFFSETS = np.array([-6, -4, 4, 6])
 LOCAL = threading.local()
+
+
+def session():
+    """Connections to the open bucket. A busy server (503) is asked again, for up to half a minute."""
+    import requests
+    from urllib3.util import Retry
+    again = Retry(total=5, backoff_factor=1, status_forcelist=[500, 502, 503, 504], raise_on_status=False)
+    made = requests.Session()
+    for scheme in ('https://', 'http://'):
+        made.mount(scheme, requests.adapters.HTTPAdapter(pool_maxsize=12, max_retries=again))
+    return made
 
 
 def patches(atlas, scroll=None, ids=None):
@@ -62,23 +73,23 @@ def frame(grid, step=8):
 
 def gap_side(scan, point, normal):
     """CT 4 to 6 voxels behind the surface minus the CT in front of it."""
-    import requests
-    session = getattr(LOCAL, 'session', None)
-    if session is None:
-        session = LOCAL.session = requests.Session()
-        session.mount('https://', requests.adapters.HTTPAdapter(max_retries=5))
+    if not hasattr(LOCAL, 'session'):
+        LOCAL.session = session()
     at = point[:, None] + OFFSETS[None, :, None] * normal[:, None]
     at = np.maximum(np.rint(at[..., ::-1] / 2 - .25).astype(int), 0)       # z y x at level 1
     chunk, value = at // 128, np.zeros(at.shape[:2], np.float32)
-    root = scan.rstrip('/').rsplit('/', 1)[0] + '/1/'
+    root, found = scan.rstrip('/').rsplit('/', 1)[0] + '/1/', False
     for key in np.unique(chunk.reshape(-1, 3), axis=0):
-        answer = session.get(root + '/'.join(map(str, key)), timeout=60)
+        answer = LOCAL.session.get(root + '/'.join(map(str, key)), timeout=60)
         if answer.status_code == 404:          # absent from a sparse volume
             continue
         answer.raise_for_status()
         block = np.frombuffer(answer.content, np.uint8).reshape(3 * (128,))
         here = (chunk == key).all(-1)
         value[here] = block[tuple((at[here] - key * 128).T)]
+        found = True
+    if not found:                              # papyrus was traced here, so the scan has moved
+        raise FileNotFoundError(f'no block of the scan around this patch: {root}')
     value = value.mean(0)
     return float(value[:2].mean() - value[2:].mean())
 
@@ -125,7 +136,7 @@ def orient(atlas, scroll, out, umbilicus=None, sample=200):
         flat = normal[:, :2] / np.linalg.norm(normal[:, :2], axis=1, keepdims=True)
         towards = (flat * way).sum(1) / np.linalg.norm(way, axis=1)
     else:
-        pick = np.random.default_rng(1).permutation(len(rows))[:int(sample)]
+        pick = np.random.default_rng(1).permutation(len(rows))[:sample]
         with ThreadPoolExecutor(32) as pool:
             ct[pick] = list(pool.map(lambda k: gap_side(*jobs[k]), pick))
         towards = fit_axis(centre, normal, ct)
@@ -140,7 +151,7 @@ def orient(atlas, scroll, out, umbilicus=None, sample=200):
              if clear.any() else 'axis file used'))
 
 
-def export(atlas, table, out, *ids):
+def export(atlas, table, out, ids):
     import tifffile
     with open(table, newline='') as f:
         turned = {r['id']: r['mirrored'] == '1' for r in csv.DictReader(f)}
@@ -157,7 +168,22 @@ def export(atlas, table, out, *ids):
         print(folder, 'turned' if turned[name] else 'as published')
 
 
+def main():
+    ask = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ask.add_subparsers(dest='what', required=True)
+    o = sub.add_parser('orient')
+    for a in ('atlas', 'scroll', 'out'):
+        o.add_argument(a)
+    axis = o.add_mutually_exclusive_group()
+    axis.add_argument('--umbilicus')
+    axis.add_argument('--sample', type=int, default=200)
+    e = sub.add_parser('export')
+    for a in ('atlas', 'table', 'out'):
+        e.add_argument(a)
+    e.add_argument('ids', nargs='+')
+    a = vars(ask.parse_args())
+    {'orient': orient, 'export': export}[a.pop('what')](**a)
+
+
 if __name__ == '__main__':
-    if len(sys.argv) < 5 or sys.argv[1] not in ('orient', 'export'):
-        sys.exit(__doc__)
-    {'orient': orient, 'export': export}[sys.argv[1]](*sys.argv[2:])
+    main()

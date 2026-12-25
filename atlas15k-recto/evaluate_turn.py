@@ -11,7 +11,8 @@ score      reads each of these patches from the published side and from the othe
            side, with every checkpoint, and writes the pixel ROC AUC of both to
            OUT.csv. Then it prints the means with a 95% bootstrap interval.
 
-The rules, fixed before any score was seen:
+The rules. They were written for this second test, after the scores of a first one
+were known. README.md lists what changed.
   A patch lies on a mesh if at least 40% of its nodes are within 4 voxels of it.
   A patch counts if 2% to 98% of the matched nodes have ink, a reference above 0.5.
   Both maps are compared with the reference node by node, in the frame of the grid
@@ -19,11 +20,11 @@ The rules, fixed before any score was seen:
 
 Needs what ink_atlas.py needs, and for `reference` also pillow and imagecodecs.
 """
-import argparse, csv, glob, io, os, re, time
+import argparse, csv, glob, io, os, re, sys, time
 from concurrent.futures import ThreadPoolExecutor
-from multiprocessing import get_context
 import numpy as np
 import ink_atlas
+from orient_atlas import session
 
 BUCKET = 'https://vesuvius-challenge-open-data.s3.us-east-1.amazonaws.com/'
 READ = 'PHerc0139', 'PHerc0814', 'PHerc0009B', 'PHerc0841'
@@ -32,10 +33,9 @@ MODELS = []
 
 
 def listing(prefix):
-    import requests
-    found, more = [], {}
+    found, more, bucket = [], {}, session()
     while True:
-        answer = requests.get(BUCKET, params={'list-type': 2, 'prefix': prefix, 'delimiter': '/', **more}, timeout=60)
+        answer = bucket.get(BUCKET, params={'list-type': 2, 'prefix': prefix, 'delimiter': '/', **more}, timeout=60)
         answer.raise_for_status()                                          # an error page would read as an empty folder
         text = answer.text
         found += re.findall(r'<Key>(.*?)</Key>', text)
@@ -48,10 +48,9 @@ def listing(prefix):
 
 def fetch(key):
     """A file of the bucket, kept in segments/."""
-    import requests
     path = 'segments/' + key.replace('/', '_')
     if not os.path.exists(path):
-        answer = requests.get(BUCKET + key, timeout=180)
+        answer = session().get(BUCKET + key, timeout=180)
         answer.raise_for_status()
         with open(path + '.part', 'wb') as f:
             f.write(answer.content)
@@ -137,7 +136,7 @@ def auc(truth, score):
     return (rankdata(score)[truth].sum() - n * (n + 1) / 2) / (n * m)
 
 
-def start(checkpoints):
+def start(*checkpoints):
     for c in checkpoints:
         ink_atlas.start(c)
         MODELS.append((ink_atlas.MODEL, ink_atlas.DEPTH))
@@ -186,7 +185,7 @@ def main():
     s = sub.add_parser('score')
     for a in ('atlas', 'orientation', 'reference', 'out'):
         s.add_argument(a)
-    s.add_argument('checkpoint', nargs='+'); s.add_argument('--workers', type=int, default=4)
+    s.add_argument('checkpoint', nargs='+'); s.add_argument('--workers', type=int, default=1)
     a = ask.parse_args()
     if a.what == 'reference':
         os.makedirs('segments', exist_ok=True)
@@ -195,21 +194,23 @@ def main():
             found.update(reference(scroll, a.atlas))
         np.savez_compressed(a.out, **found)
         return
+    models = [os.path.splitext(os.path.basename(c))[0] for c in a.checkpoint]
+    if len(set(models)) < len(models):
+        sys.exit(f'two models have the same file name, and their scores would mix: {", ".join(models)}. Rename one.')
+    ink_atlas.check(a.checkpoint)
     with np.load(a.reference) as f:
         truth = dict(f)
     side = {r['id']: r['mirrored'] for r in csv.DictReader(open(a.orientation))}
-    models = [os.path.splitext(os.path.basename(c))[0] for c in a.checkpoint]
     head = ['id', 'scroll', 'mirrored'] + [f'{m}_{x}' for m in models for x in ('published', 'other_side')]
     rows, begin = [], time.time()
     jobs = ((*j, truth[j[0]]) for j in ink_atlas.patches(a.atlas, dict.fromkeys(truth), None, set(truth), lambda n: False))
-    with get_context('spawn').Pool(a.workers, start, (a.checkpoint,)) as pool:
-        for k, (name, scores, error) in enumerate(pool.imap_unordered(work, jobs), 1):
-            if k % 25 == 0:
-                print(f'{k} of {len(truth)}, {time.time() - begin:.0f} s', flush=True)
-            if error:
-                print(name, error, flush=True)
-            else:
-                rows.append(dict(zip(head, [name, name.split('-')[0], side[name], *(f'{v:.4f}' for v in scores)])))
+    for k, (name, scores, error) in enumerate(ink_atlas.run(work, jobs, a.workers, start, a.checkpoint), 1):
+        if k % 25 == 0:
+            print(f'{k} of {len(truth)}, {time.time() - begin:.0f} s', flush=True)
+        if error:
+            print(name, error, flush=True)
+        else:
+            rows.append(dict(zip(head, [name, name.split('-')[0], side[name], *(f'{v:.4f}' for v in scores)])))
     rows.sort(key=lambda r: r['id'])
     with open(a.out, 'w', newline='') as f:
         w = csv.DictWriter(f, head, lineterminator='\n')
