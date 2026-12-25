@@ -19,7 +19,7 @@ up to SAMPLE patches (200 by default), streamed at half resolution.
 export writes patches as tifxyz folders with the mirrored ones turned, so that
 one setting reads all of them from the written side.
 ATLAS_DIR holds the parquet files of huggingface.co/datasets/Qualzz20/ATLAS-15k.
-Needs numpy, pandas and pyarrow; for the fit also requests and torch; for export
+Needs numpy and pyarrow; for the fit also requests and torch; for export
 also tifffile.
 """
 import csv, glob, json, os, sys, threading

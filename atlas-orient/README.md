@@ -61,6 +61,7 @@ One setting then reads all of them from the written side.
 - On 1,162 patches the axis lies nearly sideways and the answer is unsure. Filter them with `towards`.
 - PHerc. 268 and 490B rest on weak contrast in the scan.
 - The axis file of PHerc. 139 belongs to the 2.399 µm scan. It needs the published transform before it fits the 9.362 µm one.
+- The gain shows against a reference map, not in the amount of ink that a model draws. On 57 clear patches of PHerc. 1447 Argus V3 draws as much from the wrong side as from the right one. Do not choose the side by the stronger map.
 - Reading every patch in both layer orders already recovers nearly all of the gain, but doubles the work and leaves the picture mirrored.
 - The 145 scored patches lie on PHerc. 9B, 139, 814 and 841. Both models were trained on parts of the first three, and only three patches come from PHerc. 841. The reference is itself a model's map.
 
