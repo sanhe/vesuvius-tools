@@ -6,3 +6,18 @@ __pycache__/
 *.py[cod]
 .venv/
 .DS_Store
+
+# Local downloads and outputs of the ATLAS guide
+/atlas15k-recto/atlas
+/atlas15k-recto/reader
+/atlas15k-recto/villa
+/atlas15k-recto/segments/
+/atlas15k-recto/patches/
+/atlas15k-recto/layers/
+/atlas15k-recto/maps/
+/atlas15k-recto/turn_test.csv
+/atlas15k-recto/turn_test.csv.partial
+*.pth
+*.pt
+*.safetensors
+*.zip
