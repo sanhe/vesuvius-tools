@@ -40,6 +40,7 @@ The gain shows against a reference map, not in the amount of ink that a model dr
 | `orient_atlas.py` | Finds the side of a patch, also in scrolls without an axis file, and exports turned patches as tifxyz |
 | `ink_atlas.py` | Turns the patches, streams the scan and writes ink maps. No GPU and no download of a scan needed |
 | `data/ink_summary.csv` | How much signal each of 4,682 patches shows, from 13 scrolls that are still open for the First Letters prize |
+| [Release files](https://github.com/sanhe/vesuvius-tools/releases) `PHerc*.zip` | The ink maps of these 4,682 patches, one archive per scroll |
 | `test_orient_atlas.py` | Offline test on a made-up scroll: `python -m unittest test_orient_atlas` |
 
 ## Use it
@@ -103,7 +104,7 @@ All published segment meshes on which text reads the right way round share one r
 
 ## Ink on the turned patches, and how far to trust it
 
-Reader V4 was run on every patch of 13 scrolls, all turned. `ink_atlas.py` makes the maps again. **We saw no row of text and confirmed no letter.** They are meant for choosing where to grow a larger surface.
+Reader V4 was run on every patch of 13 scrolls, all turned. The maps are in the [release files](https://github.com/sanhe/vesuvius-tools/releases), and `ink_atlas.py` makes them again. **We saw no row of text and confirmed no letter.** They are meant for choosing where to grow a larger surface.
 
 A clean stroke on one patch proves nothing. We measured this on PHerc. 139, where the published ink maps show which patches are blank:
 
@@ -123,8 +124,8 @@ Reader V4, Reader V3 and `ink_9um` together, minus the same with the layers reve
 
 ## Earlier work
 
-The general fault was known before. [Villa issue 1648](https://github.com/ScrollPrize/villa/issues/1648) shows that a wrong layer order is silent and costs more than a wrong scale. [Villa pull request 2629](https://github.com/ScrollPrize/villa/pull/2629) turns the pieces of a tifxyz the same way. [vesuvius-3d-ink](https://github.com/greenbrettmichael/vesuvius-3d-ink) tests the side of each ATLAS patch inside its own pipeline. New here are the finding for this dataset, a table that anyone can use, a method that needs no axis file, the measured effect, and the ink summary.
+The general fault was known before. [Villa issue 1648](https://github.com/ScrollPrize/villa/issues/1648) shows that a wrong layer order is silent and costs more than a wrong scale. [Villa pull request 2629](https://github.com/ScrollPrize/villa/pull/2629) turns the pieces of a tifxyz the same way. [vesuvius-3d-ink](https://github.com/greenbrettmichael/vesuvius-3d-ink) tests the side of each ATLAS patch inside its own pipeline. New here are the finding for this dataset, a table that anyone can use, a method that needs no axis file, the measured effect, and the ink maps.
 
 ## Credits and licences
 
-Patches: ATLAS-15k by Qualzz20 (MIT). Ink models: Reader V3 and V4 by Domenico Russo (MIT), `ink_9um` by the Vesuvius Challenge (MIT). Scans, meshes and reference maps: Vesuvius Challenge open data (CC BY-NC 4.0). The code here is [MIT](../LICENSE). The ink summary, and any map made with the tool, is derived from the scans and keeps CC BY-NC 4.0.
+Patches: ATLAS-15k by Qualzz20 (MIT). Ink models: Reader V3 and V4 by Domenico Russo (MIT), `ink_9um` by the Vesuvius Challenge (MIT). Scans, meshes and reference maps: Vesuvius Challenge open data (CC BY-NC 4.0). The code here is [MIT](../LICENSE). The ink maps and their summary are derived from the scans and keep CC BY-NC 4.0.
