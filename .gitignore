@@ -1,0 +1,8 @@
+*.parquet
+*.npy
+*.npz
+*.zarr
+__pycache__/
+*.py[cod]
+.venv/
+.DS_Store
