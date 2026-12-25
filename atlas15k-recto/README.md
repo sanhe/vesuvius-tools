@@ -39,7 +39,7 @@ The gain shows against a reference map, not in the amount of ink that a model dr
 | `data/atlas15k_orientation.csv` | The side of all 14,678 patches, with a confidence |
 | `orient_atlas.py` | Finds the side of a patch, also in scrolls without an axis file, and exports turned patches as tifxyz |
 | `ink_atlas.py` | Turns the patches, streams the scan and writes ink maps. No GPU and no download of a scan needed |
-| `data/ink_summary.csv` | How much signal each of 4,682 patches shows, from 13 scrolls that are still open for the First Letters prize |
+| `data/ink_summary.csv` | How much signal each of 4,682 patches shows, from 13 scrolls in which no text has been read |
 | [Release files](https://github.com/sanhe/vesuvius-tools/releases) `PHerc*.zip` | The ink maps of these 4,682 patches, one archive per scroll |
 | `test_orient_atlas.py` | Offline test on a made-up scroll: `python -m unittest test_orient_atlas` |
 
