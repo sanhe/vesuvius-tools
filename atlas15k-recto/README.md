@@ -4,6 +4,8 @@
 
 On 108 flagged patches, turning the grid raised Reader V4's mean pixel AUC from 0.563 to 0.746. Turning the other 191 patches lowered it from 0.696 to 0.500. A [fresh run on the same 299 patches](#reader-v4-repeat) reproduced both effects. The reference is another model's ink map from a finer scan.
 
+[**26 December 2026 · Six more scrolls**](cross-scroll/README.md) — The v1 flags agreed with neighbouring winding order on 791 of 796 supported patches after exclusions, out of 2,866 screened. All five differences were on PHerc. 1545. The annotated ink check had only controls.
+
 [Use the tool](#use-it) · [Check the scores offline](#reader-v4-repeat) · [Repeat the test](#repeat-the-test) · [Ink maps and training restrictions](#ink-on-the-turned-patches-and-how-far-to-trust-it)
 
 ![Reader V4 before and after the turn, on four scrolls](before_after.png)

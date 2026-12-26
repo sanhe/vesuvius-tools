@@ -10,6 +10,7 @@ On a repeat of the 299-patch test, turning the 108 flagged grids raised mean Rea
 
 - [Install and export a patch](atlas15k-recto/README.md#use-it)
 - [Compare the two runs offline](atlas15k-recto/README.md#reader-v4-repeat)
+- [Check layer order on six more scrolls · 26 December 2026](atlas15k-recto/cross-scroll/README.md)
 - [Rebuild the references and rerun Reader V4](atlas15k-recto/README.md#repeat-the-test)
 - [Find the ink maps and check training restrictions](atlas15k-recto/README.md#ink-on-the-turned-patches-and-how-far-to-trust-it)
 
